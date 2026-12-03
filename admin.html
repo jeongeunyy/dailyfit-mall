@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>데일리핏 운영자 페이지</title>
+<style>
+  :root {
+    color-scheme: light;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    color: #162636;
+    background: #f2f5f8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  button, input, textarea { font: inherit; }
+  button {
+    min-height: 44px;
+    padding: 8px 14px;
+    border: 1px solid #b8c7d5;
+    border-radius: 8px;
+    background: #fff;
+    color: #183f64;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  button:disabled { opacity: .5; cursor: default; }
+  button[aria-pressed="true"], .primary { border-color: #183f64; background: #183f64; color: #fff; }
+  :focus-visible { outline: 2px solid #276599; outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  .top { border-bottom: 1px solid #dce4ed; background: #fff; }
+  .top-inner, main { width: min(100% - 24px, 700px); margin-inline: auto; }
+  .top-inner { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding-block: 12px; }
+  .top b { font-size: 1rem; }
+  .roles, .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .panel { margin-block: 22px; padding: clamp(12px, 4vw, 24px); border: 1px solid #dce4ed; border-radius: 14px; background: #fff; }
+  .panel-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  h1 { margin: 0; font-size: 1.4rem; }
+  h2 { margin: 0 0 8px; font-size: 1.05rem; }
+  .status { padding: 6px 10px; border-radius: 8px; background: #e8f0f8; color: #183f64; font-weight: 700; }
+  .hint { margin: 16px 0; color: #4f6070; font-size: .9rem; }
+  table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .875rem; text-align: center; }
+  th, td { border: 1px solid #dce4ed; padding: 5px 3px; }
+  th { background: #f2f6fa; }
+  th:first-child { width: 54px; }
+  input, textarea { border: 1px solid #b8c7d5; border-radius: 6px; color: inherit; background: #fff; }
+  input { width: 100%; min-height: 44px; padding: 4px; text-align: center; font-variant-numeric: tabular-nums; }
+  input[readonly] { border-color: transparent; background: #f6f8fa; }
+  input[aria-invalid="true"] { border-color: #a32020; }
+  textarea { display: block; width: 100%; min-height: 72px; margin-block: 6px 12px; padding: 8px; resize: vertical; }
+  .actions, .review { margin-top: 16px; }
+  .warning { color: #a32020; }
+  .message { margin: 10px 0 0; }
+  .message:empty { display: none; }
+  #rejection { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .page-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 24px; }
+  a { color: #183f64; font-weight: 700; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <b>데일리핏 운영자 페이지</b>
+    <div class="roles" role="group" aria-label="역할 선택">
+      <button type="button" id="author-role" aria-pressed="true">작성자</button>
+      <button type="button" id="reviewer-role" aria-pressed="false">검토자</button>
+    </div>
+  </div>
+</header>
+<main>
+  <section class="panel" aria-labelledby="product-name">
+    <div class="panel-header">
+      <h1 id="product-name">와이드 데님 팬츠</h1>
+      <span class="status" id="status" role="status">검수 완료</span>
+    </div>
+    <p class="hint" id="instructions"></p>
+    <h2 id="measure-title">실측 사이즈표 (cm)</h2>
+    <table aria-labelledby="measure-title">
+      <thead id="table-head"></thead>
+      <tbody id="table-body"></tbody>
+    </table>
+    <p class="warning message" id="input-error" role="alert"></p>
+    <p id="rejection" class="warning message" hidden></p>
+    <div id="author-actions" class="actions">
+      <button type="button" class="primary" id="request">검수 요청</button>
+    </div>
+    <div id="review-actions" class="review" hidden>
+      <label for="reason">수정 사유</label>
+      <textarea id="reason"></textarea>
+      <div class="actions">
+        <button type="button" class="primary" id="approve">승인</button>
+        <button type="button" id="reject" disabled>수정 요청</button>
+      </div>
+    </div>
+    <p class="message" id="message" role="status"></p>
+  </section>
+  <footer class="page-footer">
+    <a href="./a.html" target="_blank" rel="noopener">고객 화면 열기</a>
+    <button type="button" id="reset">데이터 초기화</button>
+  </footer>
+</main>
+
+<script>
+// a.html의 와이드 데님 팬츠 기본 실측과 동일한 초기값입니다.
+const STORAGE_KEY = "dailyfit.denim-measurements.v1";
+const COLUMNS = ["허리", "허벅지", "밑위", "총장"];
+const DEFAULT_ROWS = { S: [72, 31, 28, 100], M: [76, 32.5, 29, 101], L: [80, 34, 30, 102] };
+const SIZES = Object.keys(DEFAULT_ROWS);
+
+const authorRole = document.getElementById("author-role");
+const reviewerRole = document.getElementById("reviewer-role");
+const requestButton = document.getElementById("request");
+const approveButton = document.getElementById("approve");
+const rejectButton = document.getElementById("reject");
+const resetButton = document.getElementById("reset");
+const reasonInput = document.getElementById("reason");
+const message = document.getElementById("message");
+
+document.getElementById("table-head").innerHTML =
+  `<tr><th scope="col">사이즈</th>${COLUMNS.map((column) => `<th scope="col">${column}</th>`).join("")}</tr>`;
+document.getElementById("table-body").innerHTML = SIZES.map((size) => `
+  <tr><th scope="row">${size}</th>${COLUMNS.map((column) => `
+    <td><input type="text" inputmode="decimal" aria-label="${size} ${column}" aria-describedby="input-error"></td>
+  `).join("")}</tr>
+`).join("");
+const fields = [...document.querySelectorAll("#table-body input")];
+
+let role = "author";
+let storageAvailable = true;
+let snapshot = null;
+let record = { approved: DEFAULT_ROWS, pending: null, reason: "" };
+
+function inRange(value) {
+  return Number.isFinite(value) && value >= 1 && value <= 200;
+}
+
+function validRows(rows) {
+  return SIZES.every((size) => Array.isArray(rows?.[size]) &&
+    rows[size].length === COLUMNS.length && rows[size].every(inRange));
+}
+
+function readRecord(raw) {
+  if (raw === null) return { approved: DEFAULT_ROWS, pending: null, reason: "" };
+  try {
+    const data = JSON.parse(raw);
+    const pending = validRows(data?.pending) ? data.pending : null;
+    return {
+      approved: validRows(data?.approved) ? data.approved : null,
+      pending,
+      reason: pending && typeof data.reason === "string" ? data.reason.trim() : ""
+    };
+  } catch {
+    return { approved: null, pending: null, reason: "" };
+  }
+}
+
+function syncFromStorage() {
+  snapshot = localStorage.getItem(STORAGE_KEY);
+  record = readRecord(snapshot);
+}
+
+function reviewStatus() {
+  if (record.pending) return record.reason ? "수정 요청" : "검수 대기";
+  return record.approved ? "검수 완료" : "미입력";
+}
+
+function validateFields() {
+  let complete = true;
+  let invalid = false;
+  const values = fields.map((field) => {
+    const text = field.value.trim();
+    const number = Number(text);
+    const valid = /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) && inRange(number);
+    complete &&= valid;
+    field.setAttribute("aria-invalid", String(text !== "" && !valid));
+    invalid ||= text !== "" && !valid;
+    return number;
+  });
+  document.getElementById("input-error").textContent = invalid ? "1~200cm 범위의 숫자로 입력해주세요" : "";
+  requestButton.disabled = !storageAvailable || !complete;
+  return complete ? Object.fromEntries(SIZES.map((size, index) => [
+    size, values.slice(index * COLUMNS.length, (index + 1) * COLUMNS.length)
+  ])) : null;
+}
+
+function render({ fill = false } = {}) {
+  const status = reviewStatus();
+  const author = role === "author";
+  const editable = storageAvailable && author && status !== "검수 대기";
+  const canReview = storageAvailable && !author && status === "검수 대기";
+
+  authorRole.setAttribute("aria-pressed", String(author));
+  reviewerRole.setAttribute("aria-pressed", String(!author));
+  document.getElementById("status").textContent = status;
+  document.getElementById("instructions").textContent = author
+    ? "모든 사이즈의 실측값을 입력한 뒤 검수를 요청하세요."
+    : "검수 대기 중인 실측값을 확인하고 승인하거나 수정을 요청하세요.";
+  document.getElementById("author-actions").hidden = !author;
+  document.getElementById("review-actions").hidden = !canReview;
+  approveButton.disabled = !canReview;
+  rejectButton.disabled = !canReview || !reasonInput.value.trim();
+  resetButton.disabled = !storageAvailable;
+
+  const rejection = document.getElementById("rejection");
+  rejection.hidden = !record.reason;
+  rejection.textContent = record.reason ? `수정 사유: ${record.reason}` : "";
+
+  if (fill) {
+    const rows = record.pending ?? record.approved;
+    fields.forEach((field, index) => {
+      const size = SIZES[Math.floor(index / COLUMNS.length)];
+      field.value = rows?.[size]?.[index % COLUMNS.length] ?? "";
+    });
+    reasonInput.value = "";
+    rejectButton.disabled = true;
+  }
+  fields.forEach((field) => { field.readOnly = !editable; });
+  validateFields();
+  requestButton.disabled ||= !editable;
+}
+
+function changeRecord(next, feedback) {
+  if (!storageAvailable) return;
+  try {
+    if (localStorage.getItem(STORAGE_KEY) !== snapshot) {
+      syncFromStorage();
+      render({ fill: true });
+      message.textContent = "다른 탭의 변경사항을 불러왔어요. 내용을 다시 확인해주세요.";
+      return;
+    }
+    if (next === null) localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    syncFromStorage();
+    render({ fill: true });
+    message.textContent = feedback;
+  } catch {
+    message.textContent = "브라우저 저장소에 변경사항을 저장하지 못했어요.";
+  }
+}
+
+authorRole.addEventListener("click", () => { role = "author"; render(); });
+reviewerRole.addEventListener("click", () => {
+  if (role === "reviewer") return;
+  role = "reviewer";
+  render({ fill: true });
+});
+fields.forEach((field) => field.addEventListener("input", validateFields));
+reasonInput.addEventListener("input", () => { rejectButton.disabled = !reasonInput.value.trim(); });
+
+requestButton.addEventListener("click", () => {
+  if (role !== "author" || reviewStatus() === "검수 대기") return;
+  const pending = validateFields();
+  if (pending) changeRecord({ ...record, pending, reason: "" }, "검수를 요청했어요.");
+});
+approveButton.addEventListener("click", () => {
+  if (role !== "reviewer" || reviewStatus() !== "검수 대기") return;
+  changeRecord({ approved: record.pending, pending: null, reason: "" }, "승인한 실측값이 고객 화면에 반영됐어요.");
+});
+rejectButton.addEventListener("click", () => {
+  const reason = reasonInput.value.trim();
+  if (role !== "reviewer" || reviewStatus() !== "검수 대기" || !reason) return;
+  changeRecord({ ...record, reason }, "수정을 요청했어요.");
+});
+resetButton.addEventListener("click", () => changeRecord(null, "기존 데님 실측값으로 초기화했어요."));
+
+window.addEventListener("storage", (event) => {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  syncFromStorage();
+  render({ fill: true });
+});
+
+try {
+  syncFromStorage();
+} catch {
+  storageAvailable = false;
+  message.textContent = "이 브라우저에서는 저장소를 사용할 수 없어요.";
+}
+render({ fill: true });
+</script>
+</body>
+</html>

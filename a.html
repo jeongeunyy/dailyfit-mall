@@ -269,6 +269,32 @@ function HomePage() {
 // ===================================================
 // 5. 화면: 상품 상세
 // ===================================================
+// admin.html과 공유하는 데님 실측 저장소 키입니다.
+const DENIM_MEASUREMENT_KEY = "dailyfit.denim-measurements.v1";
+
+function approvedDenimRows(raw, original) {
+  if (raw === null) return original.rows;
+  try {
+    const rows = JSON.parse(raw)?.approved;
+    const sizes = Object.keys(original.rows);
+    const valid = sizes.every((size) => Array.isArray(rows?.[size]) &&
+      rows[size].length === original.cols.length &&
+      rows[size].every((value) => Number.isFinite(value) && value >= 1 && value <= 200));
+    return valid ? Object.fromEntries(sizes.map((size) => [size, rows[size]])) : null;
+  } catch {
+    return null;
+  }
+}
+
+function denimMeasurement(original) {
+  try {
+    const rows = approvedDenimRows(localStorage.getItem(DENIM_MEASUREMENT_KEY), original);
+    return rows && { ...original, rows };
+  } catch {
+    return original;
+  }
+}
+
 function hasSizeGuide(p) { return p.id === "denim" && Boolean(p.measure); }
 
 function SizeGuide(p, selectedSize = null) {
@@ -294,7 +320,8 @@ function SizeGuide(p, selectedSize = null) {
 }
 
 function DetailPage() {
-  const p = findProduct(state.productId);
+  const product = findProduct(state.productId);
+  const p = product.id === "denim" ? { ...product, measure: denimMeasurement(product.measure) } : product;
   const showGuide = hasSizeGuide(p);
   const detailImages = Array.from({ length: 12 }, (_, i) => `<div class="detail-img">상세 이미지 ${i + 1}/12</div>`).join("");
   const sizeTable = p.measure && !showGuide ? `
@@ -403,19 +430,28 @@ function DonePage() {
 function render() {
   const pages = { home: HomePage, detail: DetailPage, cart: CartPage, done: DonePage };
   const app = document.getElementById("app");
-  const oldGuide = state.sheetOpen ? app.querySelector(".sheet-size-guide") : null;
-  const oldSheet = oldGuide?.closest(".sheet");
+  const oldSheet = state.sheetOpen && state.productId === "denim" ? app.querySelector(".sheet") : null;
+  const oldGuide = oldSheet?.querySelector(".sheet-size-guide");
   const scrollTop = oldSheet?.scrollTop ?? 0;
   const optionWasFocused = oldSheet?.contains(document.activeElement) && document.activeElement.matches(".radio");
   app.innerHTML = pages[state.page]();
-  if (oldGuide) {
-    const guide = app.querySelector(".sheet-size-guide");
-    guide.open = oldGuide.open;
-    const sheet = guide.closest(".sheet");
+  if (oldSheet) {
+    const sheet = app.querySelector(".sheet");
+    const guide = sheet.querySelector(".sheet-size-guide");
+    if (guide && oldGuide) guide.open = oldGuide.open;
     sheet.scrollTop = scrollTop;
     if (optionWasFocused) sheet.querySelector(".radio.on")?.focus({ preventScroll: true });
   }
 }
+
+window.addEventListener("storage", (event) => {
+  if (event.key !== DENIM_MEASUREMENT_KEY && event.key !== null) return;
+  if (state.page !== "detail" || state.productId !== "denim") return;
+  const original = findProduct("denim").measure;
+  const before = approvedDenimRows(event.oldValue, original);
+  const after = approvedDenimRows(event.newValue, original);
+  if (event.key === null || JSON.stringify(before) !== JSON.stringify(after)) render();
+});
 render();
 </script>
 </body>
