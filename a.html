@@ -97,7 +97,7 @@
   .fit-guide { margin-top: 12px; font-size: 13px; line-height: 1.5; }
   .fit-guide h4 { font-size: 14px; }
   .fit-guide p { margin-top: 6px; }
-  .fit-guide small { display: block; margin-top: 2px; color: #4F6070; }
+  .fit-guide small { display: block; margin-top: 8px; color: #4F6070; }
   .sheet-size-guide { margin-bottom: 8px; border: 1px solid #DCE4ED; border-radius: 10px; background: #F4F7FA; }
   .sheet-size-guide > summary { min-height: 44px; padding: 12px; color: #183F64; font-size: 14px; font-weight: 700; cursor: pointer; }
   .sheet-size-guide > summary:focus-visible { outline: 2px solid #183F64; outline-offset: 2px; }
@@ -152,9 +152,9 @@ const PRODUCTS = [
     model: { height: 168, weight: 54, size: "M" },
     sizeReview: { count: 128, small: 62, fit: 31, large: 7,
       similar: [
-        { body: "165cm · 55kg", bought: "M", text: "허리가 살짝 작아요. 평소 M인데 L도 괜찮았을 듯해요." },
-        { body: "168cm · 53kg", bought: "M", text: "길이는 딱 좋고 허리는 조금 타이트해요." },
-        { body: "162cm · 52kg", bought: "L", text: "한 치수 크게 샀더니 편하게 맞아요." }
+        { bought: "S", text: "허리는 살짝 타이트했고, 기장은 생각보다 짧게 느껴졌어요." },
+        { bought: "M", text: "길이는 딱 좋고 허리는 조금 타이트해요." },
+        { bought: "L", text: "한 치수 크게 샀더니 편하게 맞아요." }
       ] },
     exchangeFree: true
   },
@@ -290,10 +290,6 @@ function HomePage() {
 const PRODUCT_KEY = "dailyfit.product-review.v1.";
 const LEGACY_KEY = "dailyfit.denim-measurements.v1";
 const BADGE_LABELS = ["롱기장 추가", "숏기장 추가"];
-const DENIM_COMPARISON = ["허리", "허벅지", "총장"];
-const differenceFormat = new Intl.NumberFormat("ko-KR", {
-  signDisplay: "exceptZero", maximumFractionDigits: 2
-});
 const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (character) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]
 );
@@ -373,28 +369,13 @@ function MeasurementTable({ cols, rows }, selectedSize = null) {
   </table>`;
 }
 
-function DenimComparison(measure, size) {
-  const differences = DENIM_COMPARISON.flatMap((label) => {
-    const index = measure?.cols.indexOf(label);
-    const base = measure?.rows.M?.[index];
-    const value = measure?.rows[size]?.[index];
-    return Number.isFinite(base) && Number.isFinite(value)
-      ? [`${label} ${differenceFormat.format(value - base)}cm`] : [];
-  });
-  return differences.length ? `<p><b>${size} (M 대비)</b> · ${differences.join(" · ")}</p>` : "";
-}
-
 function SizeGuide(p, selectedSize = null) {
-  const fitReview = p.sizeReview.similar.find((review) =>
-    review.bought === "M" && review.text.includes("허리") && review.text.includes("길이"));
   return `<section class="size-guide" aria-label="실측 사이즈표 및 부위별 핏 가이드">
     ${p.measure ? `<h3>실측 사이즈표 (cm)</h3>${MeasurementTable(p.measure, selectedSize)}` : ""}
     <div class="fit-guide">
       <h4>부위별 핏 가이드</h4>
-      ${DenimComparison(p.measure, "S")}
-      ${fitReview ? `<p><b>허리·기장</b> · <q>${fitReview.text}</q><small>착용 후기 · ${fitReview.body} · ${fitReview.bought} 구매</small></p>` : ""}
-      ${DenimComparison(p.measure, "L")}
-      ${p.measure?.cols.includes("허벅지") ? "<p><b>허벅지 여유</b> · 평소 입는 바지의 허벅지 실측과 비교해 보세요.</p>" : ""}
+      ${p.sizeReview.similar.map(({ bought, text }) => `<p><b>${bought}</b> · “${text}” · ${bought} 착용 후기</p>`).join("")}
+      <small>*실습용 가상 후기</small>
     </div>
   </section>`;
 }
