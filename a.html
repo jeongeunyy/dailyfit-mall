@@ -54,6 +54,10 @@
   table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: center; }
   th, td { border: 1px solid #E5E5E5; padding: 9px 4px; }
   th { background: #F7F7F7; font-weight: 600; }
+  .size-table, .size-guide { overflow-x: auto; }
+  .size-table th, .size-guide th { overflow-wrap: anywhere; }
+  .product-badge { display: inline-block; margin-left: 5px; padding: 2px 6px; border-radius: 5px; background: #E8F0F8; color: #183F64; font-size: 11px; font-weight: 700; vertical-align: 1px; }
+  .model-info { margin: 12px 16px; font-size: 13px; line-height: 1.5; color: #4F6070; }
   .notice { margin: 16px; font-size: 12px; color: #999; line-height: 1.6; }
 
   /* 하단 구매 바 */
@@ -76,6 +80,11 @@
   .radio .stock { margin-left: auto; font-size: 13px; color: #E5484D; }
   .radio:disabled { color: #BBB; }
   .warn { font-size: 13px; color: #E5484D; margin: 4px 0 8px; }
+  .stock-dialog { width: min(360px, 100% - 32px); margin: auto; padding: 20px; border: 0; border-radius: 14px; color: #111; }
+  .stock-dialog::backdrop { background: rgba(0,0,0,0.45); }
+  .stock-dialog h2 { margin-bottom: 8px; font-size: 18px; }
+  .stock-dialog p { font-size: 14px; line-height: 1.6; }
+  .stock-dialog form { display: flex; gap: 8px; margin-top: 16px; }
   .sheet .bottom-bar { position: sticky; transform: none; left: 0; margin: 8px -16px 0; width: auto; }
 
   /* 데님 실측 및 핏 가이드 */
@@ -119,6 +128,14 @@
 </head>
 <body>
 <div id="app"></div>
+<dialog id="stock-dialog" class="stock-dialog" aria-labelledby="stock-title" aria-describedby="stock-description">
+  <h2 id="stock-title">품절 임박 안내</h2>
+  <p id="stock-description">결제 후 품절이 확인되면 안내드리고, 품절된 상품의 결제 금액을 환불해 드려요.</p>
+  <form method="dialog">
+    <button class="btn line" autofocus>돌아가기</button>
+    <button class="btn" id="continue-purchase" type="button">계속하기</button>
+  </form>
+</dialog>
 
 <script>
 // ===================================================
@@ -258,7 +275,7 @@ function HomePage() {
       <button class="card" onclick="go('detail','${p.id}')">
         <div class="thumb">${productImage(p, 100)}</div>
         <p class="brand">${p.brand}</p>
-        <p class="name">${p.name}</p>
+        <p class="name">${p.name}${ProductBadge(approvedDetails(p).badge)}</p>
         ${priceRow(p)}
         <p class="rv">★ ${p.rating} · 리뷰 ${p.reviews}</p>
       </button>`).join("")}
@@ -269,77 +286,140 @@ function HomePage() {
 // ===================================================
 // 5. 화면: 상품 상세
 // ===================================================
-// admin.html과 공유하는 데님 실측 저장소 키입니다.
-const DENIM_MEASUREMENT_KEY = "dailyfit.denim-measurements.v1";
+// admin.html의 상품별 검수 데이터와 기존 데님 실측 키를 함께 읽습니다.
+const PRODUCT_KEY = "dailyfit.product-review.v1.";
+const LEGACY_KEY = "dailyfit.denim-measurements.v1";
+const BADGE_LABELS = ["롱기장 추가", "숏기장 추가"];
+const DENIM_COMPARISON = ["허리", "허벅지", "총장"];
+const differenceFormat = new Intl.NumberFormat("ko-KR", {
+  signDisplay: "exceptZero", maximumFractionDigits: 2
+});
+const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (character) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]
+);
 
-function approvedDenimRows(raw, original) {
-  if (raw === null) return original.rows;
+function approvedDetails(product) {
+  const defaults = { measure: product.measure, model: product.model };
+  let raw;
   try {
-    const rows = JSON.parse(raw)?.approved;
-    const sizes = Object.keys(original.rows);
-    const valid = sizes.every((size) => Array.isArray(rows?.[size]) &&
-      rows[size].length === original.cols.length &&
-      rows[size].every((value) => Number.isFinite(value) && value >= 1 && value <= 200));
-    return valid ? Object.fromEntries(sizes.map((size) => [size, rows[size]])) : null;
+    raw = localStorage.getItem(PRODUCT_KEY + product.id);
+    if (raw === null && product.id === "denim") raw = localStorage.getItem(LEGACY_KEY);
+    else if (raw !== null) return JSON.parse(raw)?.approved ?? {};
   } catch {
-    return null;
+    return raw == null ? defaults : {};
   }
+  if (raw === null) return defaults;
+
+  let rows;
+  try {
+    rows = JSON.parse(raw)?.approved;
+  } catch {
+    return { model: product.model };
+  }
+  const { cols } = product.measure;
+  const valid = product.sizes.every(({ size }) => Array.isArray(rows?.[size]) &&
+    rows[size].length === cols.length &&
+    rows[size].every((value) => Number.isFinite(value) && value >= 1 && value <= 200));
+  return { ...defaults, measure: valid ? { cols, rows } : null };
 }
 
-function denimMeasurement(original) {
-  try {
-    const rows = approvedDenimRows(localStorage.getItem(DENIM_MEASUREMENT_KEY), original);
-    return rows && { ...original, rows };
-  } catch {
-    return original;
-  }
+function localDate() {
+  const now = new Date();
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) =>
+    String(part).padStart(2, "0")
+  ).join("-");
 }
 
-function hasSizeGuide(p) { return p.id === "denim" && Boolean(p.measure); }
+function ProductBadge(badge) {
+  if (!BADGE_LABELS.includes(badge?.label)) return "";
+  const today = localDate();
+  return badge.start && badge.end && badge.start <= today && today <= badge.end
+    ? `<span class="product-badge">${badge.label}</span>`
+    : "";
+}
+
+function ModelInfo(product, model) {
+  const parts = [
+    Number.isFinite(model?.height) ? `${model.height}cm` : "",
+    Number.isFinite(model?.weight) ? `${model.weight}kg` : "",
+    product.sizes.some(({ size }) => size === model?.size) ? `${escapeHtml(model.size)} 착용` : ""
+  ].filter(Boolean);
+  return parts.length ? `<p class="model-info"><b>모델 정보</b> · ${parts.join(" · ")}</p>` : "";
+}
+
+function visibleMeasurements(product, measure) {
+  if (!Array.isArray(measure?.cols)) return null;
+  const sizes = product.sizes.map(({ size }) => size);
+  const indexes = measure.cols.flatMap((label, index) =>
+    typeof label === "string" && label && sizes.some((size) => Number.isFinite(measure.rows?.[size]?.[index]))
+      ? [index] : []);
+  if (!indexes.length) return null;
+  return {
+    cols: indexes.map((index) => measure.cols[index]),
+    rows: Object.fromEntries(sizes.flatMap((size) => {
+      const values = indexes.map((index) => measure.rows?.[size]?.[index]);
+      return values.some(Number.isFinite) ? [[size, values]] : [];
+    }))
+  };
+}
+
+function MeasurementTable({ cols, rows }, selectedSize = null) {
+  return `<table aria-label="실측 사이즈표 (cm)">
+    <thead><tr><th scope="col">사이즈</th>${cols.map((col) => `<th scope="col">${escapeHtml(col)}</th>`).join("")}</tr></thead>
+    <tbody>${Object.entries(rows).map(([size, values]) => `
+      <tr${size === selectedSize ? ' class="selected"' : ""}>
+        <th scope="row">${escapeHtml(size)}</th>${values.map((value) => `<td>${Number.isFinite(value) ? value : ""}</td>`).join("")}
+      </tr>`).join("")}</tbody>
+  </table>`;
+}
+
+function DenimComparison(measure, size) {
+  const differences = DENIM_COMPARISON.flatMap((label) => {
+    const index = measure?.cols.indexOf(label);
+    const base = measure?.rows.M?.[index];
+    const value = measure?.rows[size]?.[index];
+    return Number.isFinite(base) && Number.isFinite(value)
+      ? [`${label} ${differenceFormat.format(value - base)}cm`] : [];
+  });
+  return differences.length ? `<p><b>${size} (M 대비)</b> · ${differences.join(" · ")}</p>` : "";
+}
 
 function SizeGuide(p, selectedSize = null) {
-  const { cols, rows } = p.measure;
-  const reviews = p.sizeReview?.similar ?? [];
-  const fitReview = reviews.find((review) => review.text.includes("허리") && review.text.includes("길이"));
-  const hasThigh = cols.includes("허벅지");
+  const fitReview = p.sizeReview.similar.find((review) =>
+    review.bought === "M" && review.text.includes("허리") && review.text.includes("길이"));
   return `<section class="size-guide" aria-label="실측 사이즈표 및 부위별 핏 가이드">
-    <h3>실측 사이즈표 (cm)</h3>
-    <table aria-label="실측 사이즈표 (cm)">
-      <thead><tr><th scope="col">사이즈</th>${cols.map((col) => `<th scope="col">${col}</th>`).join("")}</tr></thead>
-      <tbody>${Object.entries(rows).map(([size, values]) => `
-        <tr${size === selectedSize ? ' class="selected"' : ""}>
-          <th scope="row">${size}</th>${values.map((value) => `<td>${value}</td>`).join("")}
-        </tr>`).join("")}</tbody>
-    </table>
-    ${fitReview || hasThigh ? `<div class="fit-guide">
+    ${p.measure ? `<h3>실측 사이즈표 (cm)</h3>${MeasurementTable(p.measure, selectedSize)}` : ""}
+    <div class="fit-guide">
       <h4>부위별 핏 가이드</h4>
+      ${DenimComparison(p.measure, "S")}
       ${fitReview ? `<p><b>허리·기장</b> · <q>${fitReview.text}</q><small>착용 후기 · ${fitReview.body} · ${fitReview.bought} 구매</small></p>` : ""}
-      ${hasThigh ? `<p><b>허벅지 여유</b> · 평소 입는 바지의 허벅지 실측과 비교해 보세요.</p>` : ""}
-    </div>` : ""}
+      ${DenimComparison(p.measure, "L")}
+      ${p.measure?.cols.includes("허벅지") ? "<p><b>허벅지 여유</b> · 평소 입는 바지의 허벅지 실측과 비교해 보세요.</p>" : ""}
+    </div>
   </section>`;
 }
 
 function DetailPage() {
   const product = findProduct(state.productId);
-  const p = product.id === "denim" ? { ...product, measure: denimMeasurement(product.measure) } : product;
-  const showGuide = hasSizeGuide(p);
+  const approved = approvedDetails(product);
+  const p = { ...product, measure: visibleMeasurements(product, approved.measure) };
+  const showGuide = p.id === "denim";
   const detailImages = Array.from({ length: 12 }, (_, i) => `<div class="detail-img">상세 이미지 ${i + 1}/12</div>`).join("");
   const sizeTable = p.measure && !showGuide ? `
     <div class="size-table">
       <h4>실측 사이즈 (cm)</h4>
-      <table><tr><th>사이즈</th>${p.measure.cols.map((c) => `<th>${c}</th>`).join("")}</tr>
-      ${Object.entries(p.measure.rows).map(([s, v]) => `<tr><td>${s}</td>${v.map((x) => `<td>${x}</td>`).join("")}</tr>`).join("")}
-      </table>
+      ${MeasurementTable(p.measure)}
     </div>` : "";
   return `${topBar(true)}
     <div class="hero">${productImage(p, 220)}<span class="counter">1/5</span></div>
     <div class="info">
       <p class="brand">${p.brand} ›</p>
-      <p class="name">${p.name}</p>
+      <p class="name">${p.name}${ProductBadge(approved.badge)}</p>
       ${p.discount ? `<p class="origin">${won(p.price)}</p>` : ""}
       ${priceRow(p)}
       <p class="rv">★ ${p.rating} · 리뷰 ${p.reviews}</p>
     </div>
+    ${ModelInfo(p, approved.model)}
     ${showGuide ? SizeGuide(p) : ""}
     <div class="tabs"><span class="tab on">상품정보</span><span class="tab">리뷰 ${p.reviews}</span><span class="tab">문의</span></div>
     ${detailImages}
@@ -360,13 +440,13 @@ function closeSheet() { state.sheetOpen = false; state.selectedSize = null; stat
 function pickSize(size) { state.selectedSize = size; state.warn = false; render(); }
 
 function OptionSheet(p) {
-  const showGuide = hasSizeGuide(p);
+  const showGuide = p.id === "denim";
   return `<div class="dim" onclick="closeSheet()"></div>
     <div class="sheet" role="dialog" aria-label="옵션 선택">
       <div class="handle"></div>
       <div class="sheet-head"><b>옵션 선택</b></div>
       ${showGuide ? `<details class="sheet-size-guide">
-        <summary>실측 사이즈표 · 부위별 핏 가이드</summary>
+        <summary>${p.measure ? "실측 사이즈표 · " : ""}부위별 핏 가이드</summary>
         ${SizeGuide(p, state.selectedSize)}
       </details>` : ""}
       <p class="label">사이즈</p>
@@ -374,6 +454,7 @@ function OptionSheet(p) {
         <button class="radio ${state.selectedSize === s.size ? "on" : ""}" ${s.stock === "품절" ? "disabled" : ""}${showGuide ? ` aria-pressed="${state.selectedSize === s.size}"` : ""} onclick="pickSize('${s.size}')">
           <span class="dot"></span>${s.size}${s.stock !== "있음" ? `<span class="stock">${s.stock}</span>` : ""}
         </button>`).join("")}
+      ${isDenimL() ? '<p class="warn">남은 수량이 적어 주문 전에 품절될 수 있어요.</p>' : ""}
       ${state.warn ? `<p class="warn">사이즈를 선택해주세요</p>` : ""}
       <div class="bottom-bar">
         <button class="btn line" onclick="addToCart(false)">장바구니</button>
@@ -382,8 +463,28 @@ function OptionSheet(p) {
     </div>`;
 }
 
+function isDenimL() {
+  return state.productId === "denim" && state.selectedSize === "L";
+}
+
+const stockDialog = document.getElementById("stock-dialog");
+
 function addToCart(buyNow) {
   if (!state.selectedSize) { state.warn = true; render(); return; }
+  if (buyNow && isDenimL()) {
+    stockDialog.showModal();
+    return;
+  }
+  commitCart(buyNow);
+}
+
+document.getElementById("continue-purchase").addEventListener("click", () => {
+  if (!stockDialog.open || !state.sheetOpen || !isDenimL()) return;
+  stockDialog.close();
+  commitCart(true);
+});
+
+function commitCart(buyNow) {
   const item = state.cart.find((i) => i.id === state.productId && i.size === state.selectedSize);
   if (item) item.qty += 1; else state.cart.push({ id: state.productId, size: state.selectedSize, qty: 1 });
   if (buyNow) { go("cart"); return; }
@@ -445,13 +546,34 @@ function render() {
 }
 
 window.addEventListener("storage", (event) => {
-  if (event.key !== DENIM_MEASUREMENT_KEY && event.key !== null) return;
-  if (state.page !== "detail" || state.productId !== "denim") return;
-  const original = findProduct("denim").measure;
-  const before = approvedDenimRows(event.oldValue, original);
-  const after = approvedDenimRows(event.newValue, original);
-  if (event.key === null || JSON.stringify(before) !== JSON.stringify(after)) render();
+  const key = event.key;
+  if (state.page !== "home" && state.page !== "detail") return;
+  if (key === null) { render(); return; }
+  if (key !== LEGACY_KEY && !key.startsWith(PRODUCT_KEY)) return;
+  if (state.page === "detail" && key !== PRODUCT_KEY + state.productId &&
+      !(key === LEGACY_KEY && state.productId === "denim")) return;
+
+  function approvedValue(raw) {
+    try {
+      return JSON.stringify(JSON.parse(raw)?.approved);
+    } catch {
+      return undefined;
+    }
+  }
+  if (event.oldValue === null || event.newValue === null ||
+      approvedValue(event.oldValue) !== approvedValue(event.newValue)) render();
 });
+
+let renderedDate = localDate();
+function refreshBadgeDate() {
+  const today = localDate();
+  if (today !== renderedDate) {
+    renderedDate = today;
+    if (state.page === "home" || state.page === "detail") render();
+  }
+}
+window.addEventListener("focus", refreshBadgeDate);
+setInterval(refreshBadgeDate, 60000);
 render();
 </script>
 </body>
